@@ -1,0 +1,16 @@
+graph TD
+    subgraph "6502 CPU Registers"
+        A["Accumulator (A) <br/> 8-bit"]
+        X["X Register (Index) <br/> 8-bit"]
+        Y["Y Register (Index) <br/> 8-bit"]
+        PC["Program Counter (PC) <br/> 16-bit"]
+        SP["Stack Pointer (SP) <br/> 8-bit"]
+        ST["Status Register (P) <br/> 8-bit"]
+    end
+
+    subgraph "Status Register Bit Breakdown"
+        direction LR
+        B7["bit 7<br/>N Negative"] --- B6["bit 6<br/>V Overflow"] --- B5["bit 5<br/>unused (always 1 when pushed)"] --- B4["bit 4<br/>B Break (stack copy only)"] --- B3["bit 3<br/>D Decimal (no effect on NES)"] --- B2["bit 2<br/>I Interrupt Disable"] --- B1["bit 1<br/>Z Zero"] --- B0["bit 0<br/>C Carry"]
+    end
+
+    ST -.-> B7

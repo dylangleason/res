@@ -1,0 +1,19 @@
+flowchart TD
+    subgraph MAP ["NES CPU Memory Map (high to low)"]
+        direction TB
+        ROM["$8000 - $FFFF<br/>PRG-ROM (cartridge, mapper-controlled)<br/>vectors at $FFFA-$FFFF"]
+        PRGRAM["$6000 - $7FFF<br/>PRG-RAM / save RAM (cartridge)"]
+        EXP["$4020 - $5FFF<br/>Expansion / mapper registers"]
+        IO["$4000 - $401F<br/>APU and I/O registers<br/>($4014 OAM DMA, $4016/$4017 controllers)"]
+        PPU["$2000 - $3FFF<br/>PPU registers ($2000-$2007)<br/>mirrored every 8 bytes"]
+        RAM["$0000 - $1FFF<br/>2 KiB internal RAM<br/>mirrored every $0800"]
+    end
+
+    ROM --- PRGRAM --- EXP --- IO --- PPU --- RAM
+
+    style ROM fill:#bbf,stroke:#333,stroke-width:2px
+    style PRGRAM fill:#bbf,stroke:#333,stroke-width:2px
+    style EXP fill:#bbf,stroke:#333,stroke-width:2px
+    style IO fill:#fcf,stroke:#333,stroke-width:2px
+    style PPU fill:#bfb,stroke:#333,stroke-width:2px
+    style RAM fill:#fdb,stroke:#333,stroke-width:2px
