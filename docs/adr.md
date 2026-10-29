@@ -125,6 +125,14 @@ Later ADRs will add `ppu/`, `apu/`, `cartridge/`, and a frontend. The ADR does n
 
 The CPU and bus use only `std`. Frontend crates (window, pixels, audio) are decided in a later ADR and live outside the core so the core stays testable headless.
 
+### D12. Dispatch by `match` on a mnemonic enum, one method per instruction
+
+Refines D7. `step()` looks up the opcode in the table, resolves the operand address from the addressing mode, then does `match mnemonic { ... }`. Each arm is a one-line call to a method (`Mnemonic::LDA => self.lda(bus, operand)`). Instruction logic lives in those methods, grouped by kind (loads, arithmetic, ...) and tested one at a time.
+
+- **Why**: the `match` is only a dispatch list, so it stays readable. The compiler also rejects a missing arm when a mnemonic is added, so an unhandled instruction can't slip through silently.
+- **Rejected**: a table of function pointers. `Bus` is used as `impl Bus` (D2/D3), which is generic, so a function pointer type would have to be generic over the bus too. That makes the table a per-bus-type value rather than a `static`. The alternative, `&mut dyn Bus`, would add a virtual call to every memory access and reverse D2/D3.
+- **Consequence**: if the single `match` grows too large, it can be split by instruction group (`execute_load`, `execute_arith`, ...) without changing the table.
+
 ## Consequences
 
 **Positive**
