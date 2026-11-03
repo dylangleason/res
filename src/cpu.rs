@@ -1,4 +1,5 @@
 mod addressing;
+mod instruction_set;
 
 use crate::bus::Bus;
 
