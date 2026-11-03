@@ -25,16 +25,18 @@ impl Cpu {
     /// computing it crossed a page boundary, and advances `pc` past the
     /// operand bytes. Call it after fetching the opcode.
     ///
-    /// Supports `Immediate`, `ZeroPage`, `ZeroPageX`, `ZeroPageY`, `Absolute`,
-    /// `AbsoluteX`, `AbsoluteY`, `Indirect`, `IndexedIndirect` and
-    /// `IndirectIndexed` so far. The flag is `true` only when `AbsoluteX`,
-    /// `AbsoluteY` or `IndirectIndexed` lands on a different page than its
-    /// base address. See `docs/addressing-modes.md` for the wrapping rules of
-    /// each mode.
+    /// Supports every mode except `Implied` and `Accumulator`. The flag is
+    /// `true` only when `AbsoluteX`, `AbsoluteY`, `IndirectIndexed` or
+    /// `Relative` lands on a different page than its base address. For
+    /// `Relative` the base is the address after the operand, and the result is
+    /// the branch target whether or not the branch is taken. See
+    /// `docs/addressing-modes.md` for the wrapping rules of each mode.
     ///
     /// # Panics
     ///
-    /// On any other mode.
+    /// On `Implied` and `Accumulator`, which have no operand address, with a
+    /// message like `Implied has no operand address`. The caller is expected
+    /// not to resolve those modes.
     pub(super) fn resolve_address(
         &mut self,
         bus: &mut impl Bus,
@@ -92,8 +94,14 @@ impl Cpu {
 
                 (bytes_to_address(high, low), false)
             }
-            _ => {
-                panic!("addressing mode {:?} not implemented!", mode);
+            AddressingMode::Relative => {
+                let signed_offset = self.fetch(bus) as i8;
+                let address = self.pc.wrapping_add_signed(signed_offset as i16);
+
+                (address, high_bytes_not_equal(address, self.pc))
+            }
+            AddressingMode::Implied | AddressingMode::Accumulator => {
+                panic!("{:?} has no operand address", mode);
             }
         }
     }
@@ -504,6 +512,109 @@ mod tests {
         assert_eq!(0x3174, address);
         assert!(!page_crossed);
         assert_eq!(0x8003, cpu.pc);
+    }
+
+    #[test]
+    fn resolve_relative_adds_positive_offset_to_next_address() {
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+        cpu.pc = 0x8001;
+        bus.write(0x8001, 0x05); // offset +5
+
+        let (address, page_crossed) = cpu.resolve_address(&mut bus, AddressingMode::Relative);
+
+        assert_eq!(0x8007, address); // 0x8002 + 5
+        assert!(!page_crossed);
+        assert_eq!(0x8002, cpu.pc);
+    }
+
+    #[test]
+    fn resolve_relative_negative_offset_branches_backward() {
+        // Offset 0xFB is -5: 0x8002 - 5 = 0x7FFD. Different page, so the flag
+        // is true.
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+
+        cpu.pc = 0x8001;
+        bus.write(0x8001, 0xFB);
+
+        let (address, page_crossed) = cpu.resolve_address(&mut bus, AddressingMode::Relative);
+
+        assert_eq!(0x7FFD, address);
+        assert!(page_crossed);
+        assert_eq!(0x8002, cpu.pc);
+    }
+
+    #[test]
+    fn resolve_relative_backward_within_page() {
+        // Offset 0xFE is -2: 0x8002 - 2 = 0x8000. Same page, flag is false.
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+
+        cpu.pc = 0x8001;
+        bus.write(0x8001, 0xFE);
+
+        let (address, page_crossed) = cpu.resolve_address(&mut bus, AddressingMode::Relative);
+
+        assert_eq!(0x8000, address);
+        assert!(!page_crossed);
+        assert_eq!(0x8002, cpu.pc);
+    }
+
+    #[test]
+    fn resolve_relative_reports_forward_page_cross() {
+        // Operand at 0x80FE, so the next address is 0x80FF. Offset +5 gives
+        // 0x8104: a different page, flag is true.
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+
+        cpu.pc = 0x80FE;
+        bus.write(0x80FE, 0x05);
+
+        let (address, page_crossed) = cpu.resolve_address(&mut bus, AddressingMode::Relative);
+
+        assert_eq!(0x8104, address);
+        assert!(page_crossed);
+        assert_eq!(0x080FF, cpu.pc);
+    }
+
+    #[test]
+    fn resolve_relative_wraps_at_top_of_memory() {
+        // Operand at 0xFFFE, so the next address is 0xFFFF. Offset +1 wraps to
+        // 0x0000, flag is true.
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+
+        cpu.pc = 0xFFFE;
+        bus.write(0xFFFE, 0x01);
+
+        let (address, page_crossed) = cpu.resolve_address(&mut bus, AddressingMode::Relative);
+
+        assert_eq!(0x0000, address);
+        assert!(page_crossed);
+        assert_eq!(0xFFFF, cpu.pc);
+    }
+
+    #[test]
+    #[should_panic(expected = "Implied has no operand address")]
+    fn resolve_implied_panics() {
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+
+        cpu.pc = 0x8001;
+
+        cpu.resolve_address(&mut bus, AddressingMode::Implied);
+    }
+
+    #[test]
+    #[should_panic(expected = "Accumulator has no operand address")]
+    fn resolve_accumulator_panics() {
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+
+        cpu.pc = 0x8001;
+
+        cpu.resolve_address(&mut bus, AddressingMode::Accumulator);
     }
 
     #[test]
