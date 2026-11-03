@@ -13,12 +13,12 @@ Key decisions this plan relies on (details in the ADR):
 
 ### Phase 1: CPU Core Foundations
 
-1.  **Define CPU state** (`src/cpu/cpu.rs`)
+1.  **Define CPU state** (`src/cpu.rs`)
     *   `Cpu` struct with `a`, `x`, `y` (`u8`), `pc` (`u16`), `sp` (`u8`), `status` (`u8`).
     *   Status bit masks: `CARRY` (bit 0), `ZERO` (1), `INTERRUPT_DISABLE` (2), `DECIMAL` (3), `OVERFLOW` (6), `NEGATIVE` (7). Bit 4 (`BREAK`) is never stored in `status`; bit 5 is always stored as 1 (hence the `$24` power-on value). The pushed copy on the stack is built at push time (see Technical Notes).
     *   Helpers: `get_flag(mask) -> bool`, `set_flag(mask, bool)` (clearing is `set_flag(mask, false)`), and `update_zero_and_negative(result)`.
     *   `Cpu::new()` with the power-on state: `a = x = y = 0`, `sp = $FD`, `status = $24` (I set, bit 5 set), `pc = 0` until `reset()` loads it from the bus.
-2.  **Memory bus interface** (`src/bus/mod.rs`)
+2.  **Memory bus interface** (`src/bus.rs`)
     *   Change the existing stub to `read(&mut self, address: u16) -> u8` and `write(&mut self, address: u16, value: u8)`.
     *   Update `MockBus` accordingly (flat 64 KiB array; no `RefCell` needed).
     *   Add CPU-side helpers built on the bus: read a little-endian `u16`, push / pull a byte on the stack (`$0100 + sp`), push / pull a `u16`.
@@ -29,7 +29,7 @@ Key decisions this plan relies on (details in the ADR):
 
 ### Phase 2: Addressing Modes & Instruction Set
 
-1.  **Addressing modes**: all 13 (table in Technical Notes). Each resolves to an effective address (or the value / register for Immediate, Implied, Accumulator) and reports whether a page boundary was crossed.
+1.  **Addressing modes** (`src/cpu/addressing.rs`): all 13 (table in Technical Notes). Each resolves to an effective address (or the value / register for Immediate, Implied, Accumulator) and reports whether a page boundary was crossed.
 2.  **Opcode table** (`src/cpu/instruction_set.rs`): 256 entries of mnemonic, addressing mode, base cycles, page-cross penalty flag. Fill official opcodes first.
 3.  **Instructions**, grouped: load/store, transfer, stack, logic (`AND`/`ORA`/`EOR`/`BIT`), arithmetic (`ADC`/`SBC`/`CMP`/`CPX`/`CPY`/`INC`/`DEC`...), shifts/rotates, jumps and calls (`JMP`/`JSR`/`RTS`), branches, flag instructions, `BRK`/`RTI`/`NOP`. `ADC`/`SBC` are always binary (D6).
 4.  **Interrupts**: `NMI`, `IRQ`, `RESET`, and `BRK` (sequences in Technical Notes). The CPU exposes pending-interrupt state; how the PPU/APU raise it is decided in a later ADR.
@@ -166,6 +166,23 @@ Addressing modes determine the **effective address (EA)**, or the operand itself
 | Relative | `BNE label` | 2 | EA = `pc_after_instruction + signed offset` | branches only; +1 if taken, +1 more if the page changes |
 
 Store instructions and read-modify-write instructions pay the indexed-mode extra cycle unconditionally; the page-cross penalty applies only to instructions that merely read.
+
+Worked examples with memory tables and step-by-step arithmetic are in [addressing-modes.md](addressing-modes.md).
+
+Diagrams of what each mode does in memory, with example values (sources are the `.mermaid` files next to the SVGs):
+[Implied](diagrams/addressing-implied.mermaid.svg),
+[Accumulator](diagrams/addressing-accumulator.mermaid.svg),
+[Immediate](diagrams/addressing-immediate.mermaid.svg),
+[Zero Page](diagrams/addressing-zero-page.mermaid.svg),
+[Zero Page,X](diagrams/addressing-zero-page-x.mermaid.svg),
+[Zero Page,Y](diagrams/addressing-zero-page-y.mermaid.svg),
+[Absolute](diagrams/addressing-absolute.mermaid.svg),
+[Absolute,X](diagrams/addressing-absolute-x.mermaid.svg),
+[Absolute,Y](diagrams/addressing-absolute-y.mermaid.svg),
+[Indirect](diagrams/addressing-indirect.mermaid.svg),
+[Indexed Indirect](diagrams/addressing-indexed-indirect.mermaid.svg),
+[Indirect Indexed](diagrams/addressing-indirect-indexed.mermaid.svg),
+[Relative](diagrams/addressing-relative.mermaid.svg).
 
 ### Interrupts
 

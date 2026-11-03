@@ -111,15 +111,17 @@ The 151 official opcodes come first. The unofficial ("illegal") opcodes are a la
 ```
 src/
   main.rs
-  bus/mod.rs        Bus trait; later the real system bus (RAM, mirroring, device routing)
-  cpu/mod.rs
-  cpu/cpu.rs        Cpu struct, flags, reset, step
+  bus.rs                   Bus trait; later the real system bus (RAM, mirroring, device routing)
+  cpu.rs                   Cpu struct, flags, reset, step, stack and fetch helpers
+  cpu/addressing.rs        AddressingMode and the `impl Cpu` that resolves operand addresses
   cpu/instruction_set.rs   (Phase 2) opcode table and instruction implementations
 ```
 
 Later ADRs will add `ppu/`, `apu/`, `cartridge/`, and a frontend. The ADR does not pre-commit to their internals.
 
-- **Known wart**: `cpu::cpu` triggers clippy's `module_inception` lint. We tolerate it for now; moving the contents of `cpu.rs` into `cpu/mod.rs` is a mechanical fix for later.
+- **Module style**: a module `foo` is a file `src/foo.rs`, with its children in `src/foo/`. We do not use `foo/mod.rs` (the older style), so editor tabs and search results show distinct file names. A module cannot use both styles at once.
+- **One `impl Cpu` per concern**: `Cpu` is defined in `cpu.rs`, and child modules add their own `impl Cpu` blocks. Children can read the parent's private fields, so no field needs wider visibility. A sibling module could not.
+- **Status**: `src/cpu.rs` and `src/cpu/addressing.rs` follow this layout. `src/bus/mod.rs` has not been renamed to `src/bus.rs` yet.
 
 ### D11. No dependencies in the core
 
