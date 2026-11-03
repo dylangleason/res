@@ -73,9 +73,10 @@ impl Cpu {
     ///
     /// Supports `Immediate`, `ZeroPage`, `ZeroPageX`, `ZeroPageY`, `Absolute`,
     /// `AbsoluteX`, `AbsoluteY`, `Indirect`, `IndexedIndirect` and
-    /// `IndirectIndexed` so far. The flag is `true` only when `AbsoluteX`, `AbsoluteY` or
-    /// `IndirectIndexed` lands on a different page than its base address. See
-    /// `docs/addressing-modes.md` for the wrapping rules of each mode.
+    /// `IndirectIndexed` so far. The flag is `true` only when `AbsoluteX`,
+    /// `AbsoluteY` or `IndirectIndexed` lands on a different page than its
+    /// base address. See `docs/addressing-modes.md` for the wrapping rules of
+    /// each mode.
     ///
     /// # Panics
     ///
@@ -88,41 +89,15 @@ impl Cpu {
                 (address, false)
             }
             AddressingMode::ZeroPage => (self.fetch(bus) as u16, false),
-            AddressingMode::ZeroPageX => {
-                let operand = self.fetch(bus);
-                (operand.wrapping_add(self.x) as u16, false)
-            }
-            AddressingMode::ZeroPageY => {
-                let operand = self.fetch(bus);
-                (operand.wrapping_add(self.y) as u16, false)
-            }
+            AddressingMode::ZeroPageX => self.zero_page_address_for_register(bus, self.x),
+            AddressingMode::ZeroPageY => self.zero_page_address_for_register(bus, self.y),
             AddressingMode::Absolute => {
                 let low = self.fetch(bus);
                 let high = self.fetch(bus);
                 (bytes_to_address(high, low), false)
             }
-            AddressingMode::AbsoluteX => {
-                let low = self.fetch(bus);
-                let high = self.fetch(bus);
-                let base_address = bytes_to_address(high, low);
-                let final_address = base_address.wrapping_add(self.x as u16);
-
-                (
-                    final_address,
-                    high_bytes_not_equal(final_address, base_address),
-                )
-            }
-            AddressingMode::AbsoluteY => {
-                let low = self.fetch(bus);
-                let high = self.fetch(bus);
-                let base_address = bytes_to_address(high, low);
-                let final_address = base_address.wrapping_add(self.y as u16);
-
-                (
-                    final_address,
-                    high_bytes_not_equal(final_address, base_address),
-                )
-            }
+            AddressingMode::AbsoluteX => self.absolute_address_for_register(bus, self.x),
+            AddressingMode::AbsoluteY => self.absolute_address_for_register(bus, self.y),
             AddressingMode::IndexedIndirect => {
                 let operand = self.fetch(bus);
                 let pointer = operand.wrapping_add(self.x);
@@ -136,11 +111,11 @@ impl Cpu {
                 let low = bus.read(pointer as u16);
                 let high = bus.read(pointer.wrapping_add(1) as u16);
                 let base_address = bytes_to_address(high, low);
-                let final_address = base_address.wrapping_add(self.y as u16);
+                let effective_address = base_address.wrapping_add(self.y as u16);
 
                 (
-                    final_address,
-                    high_bytes_not_equal(final_address, base_address),
+                    effective_address,
+                    high_bytes_not_equal(effective_address, base_address),
                 )
             }
             AddressingMode::Indirect => {
@@ -204,6 +179,27 @@ impl Cpu {
                 panic!("unimplemented opcode 0x{:X} at 0x{:X}", opcode, address);
             }
         }
+    }
+
+    /// Resolves `ZeroPageX` and `ZeroPageY`: the operand plus `register`,
+    /// wrapping within page 0.
+    fn zero_page_address_for_register(&mut self, bus: &mut impl Bus, register: u8) -> (u16, bool) {
+        let operand = self.fetch(bus);
+        (operand.wrapping_add(register) as u16, false)
+    }
+
+    /// Resolves `AbsoluteX` and `AbsoluteY`: the 16-bit operand plus
+    /// `register`, with the page-cross flag.
+    fn absolute_address_for_register(&mut self, bus: &mut impl Bus, register: u8) -> (u16, bool) {
+        let low = self.fetch(bus);
+        let high = self.fetch(bus);
+        let base_address = bytes_to_address(high, low);
+        let effective_address = base_address.wrapping_add(register as u16);
+
+        (
+            effective_address,
+            high_bytes_not_equal(effective_address, base_address),
+        )
     }
 
     /// Adds `value` to `sp`, wrapping on overflow.
@@ -908,6 +904,24 @@ mod tests {
 
         assert_eq!(0x1235, address);
         assert!(!page_crossed);
+        assert_eq!(0x8003, cpu.pc);
+    }
+
+    #[test]
+    fn resolve_absolute_y_wraps_at_top_of_memory() {
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+
+        cpu.pc = 0x8001;
+        cpu.y = 0x01;
+
+        bus.write(0x8001, 0xFF);
+        bus.write(0x8002, 0xFF);
+
+        let (address, page_crossed) = cpu.resolve_address(&mut bus, AddressingMode::AbsoluteY);
+
+        assert_eq!(0x0000, address);
+        assert!(page_crossed);
         assert_eq!(0x8003, cpu.pc);
     }
 
