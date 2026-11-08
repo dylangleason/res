@@ -1,4 +1,6 @@
+use super::Cpu;
 use super::addressing::AddressingMode;
+use crate::bus::Bus;
 
 /// The instructions the CPU can execute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +82,16 @@ pub fn decode(byte: u8) -> Option<Opcode> {
             page_penalty: true,
         }),
         _ => None,
+    }
+}
+
+impl Cpu {
+    /// Loads the byte at `address` into the accumulator and sets the ZERO
+    /// and NEGATIVE flags from it, via `update_zero_and_negative`. The other
+    /// flags are unchanged.
+    pub(super) fn lda(&mut self, bus: &mut impl Bus, address: u16) {
+        self.a = bus.read(address);
+        self.update_zero_and_negative(self.a);
     }
 }
 

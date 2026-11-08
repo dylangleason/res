@@ -1,6 +1,7 @@
 .env*
 /target
 /.agent-shell
+/.opencode
 /docs/**/*.html
 /docs/**/*.svg
 

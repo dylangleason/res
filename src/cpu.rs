@@ -58,29 +58,40 @@ impl Cpu {
         self.set_flag(INTERRUPT_DISABLE, true);
     }
 
-    /// Executes the instruction at `pc` and returns the CPU cycles it took.
+    /// Fetches the next byte at `pc` and decodes it into an opcode,
+    /// then resolves the addressing mode for the instruction, before
+    /// executing the instruction. Returns the CPU cycles it took.
     ///
-    /// Supports only `NOP` (`0xEA`) and `LDA #imm` (`0xA9`), 2 cycles each.
-    /// `pc` ends just past the instruction and its operand.
-    ///
-    /// # Panics
-    ///
-    /// On any other opcode, with a message giving the opcode and the address
-    /// it was fetched from, e.g. `unimplemented opcode 0xFF at 0x8000`.
+    /// Panics if the opcode byte cannot be decoded.
     fn step(&mut self, bus: &mut impl Bus) -> u8 {
-        let address = self.pc;
-        let opcode = self.fetch(bus);
+        let opcode_address = self.pc;
+        let opcode_byte = self.fetch(bus);
 
-        match opcode {
-            0xEA => 2,
-            0xA9 => {
-                self.a = self.fetch(bus);
-                self.update_zero_and_negative(self.a);
-                2
+        let opcode = instruction_set::decode(opcode_byte).expect(&format!(
+            "unimplemented opcode 0x{:X} at 0x{:X}",
+            opcode_byte, opcode_address,
+        ));
+
+        let (address, page_crossed) = match opcode.mode {
+            addressing::AddressingMode::Implied | addressing::AddressingMode::Accumulator => {
+                (0, false)
             }
-            _ => {
-                panic!("unimplemented opcode 0x{:X} at 0x{:X}", opcode, address);
+            _ => self.resolve_address(bus, opcode.mode),
+        };
+
+        match opcode.mnemonic {
+            instruction_set::Mnemonic::Lda => {
+                self.lda(bus, address);
             }
+            instruction_set::Mnemonic::Nop => {
+                // No-op
+            }
+        }
+
+        if opcode.page_penalty && page_crossed {
+            opcode.cycles + 1
+        } else {
+            opcode.cycles
         }
     }
 
@@ -627,6 +638,171 @@ mod tests {
         cpu.step(&mut bus);
 
         assert_eq!(NEGATIVE, cpu.status);
+    }
+
+    #[test]
+    fn step_lda_zero_page_loads_a() {
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+        cpu.pc = 0x8000;
+
+        bus.write(0x8000, 0xA5); // LDA $0042
+        bus.write(0x8001, 0x42); // operand: the zero-page address
+        bus.write(0x0042, 0x5E); // the value the instruction loads
+
+        let cycles = cpu.step(&mut bus);
+
+        assert_eq!(3, cycles);
+        assert_eq!(0x5E, cpu.a);
+        assert_eq!(0x8002, cpu.pc);
+    }
+
+    #[test]
+    fn step_lda_zero_page_x_loads_a() {
+        // X offsets the operand, wrapping within page 0. Assert the loaded
+        // byte, pc, and the 4-cycle base cost.
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+        cpu.pc = 0x8000;
+        cpu.x = 0x02;
+
+        bus.write(0x8000, 0xB5);
+        bus.write(0x8001, 0xFF);
+        bus.write(0x0001, 0x5E);
+
+        let cycles = cpu.step(&mut bus);
+
+        assert_eq!(4, cycles); // wrap doesn't cause a page penalty
+        assert_eq!(0x5E, cpu.a);
+        assert_eq!(0x8002, cpu.pc);
+    }
+
+    #[test]
+    fn step_lda_absolute_loads_a() {
+        // The operand is a little-endian 16-bit address. Assert the loaded
+        // byte, pc (three bytes past the opcode), and 4 cycles.
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+        cpu.pc = 0x8000;
+
+        bus.write(0x8000, 0xAD);
+        bus.write(0x8001, 0x34);
+        bus.write(0x8002, 0x12);
+        bus.write(0x1234, 0x5E);
+
+        let cycles = cpu.step(&mut bus);
+
+        assert_eq!(4, cycles);
+        assert_eq!(0x5E, cpu.a);
+        assert_eq!(0x8003, cpu.pc);
+    }
+
+    #[test]
+    fn step_lda_absolute_x_loads_a() {
+        // X offsets the absolute address without crossing a page. Assert
+        // 4 cycles: no penalty.
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+        cpu.pc = 0x8000;
+        cpu.x = 0x02;
+
+        bus.write(0x8000, 0xBD);
+        bus.write(0x8001, 0xA9);
+        bus.write(0x8002, 0x12);
+        bus.write(0x12AB, 0x5E);
+
+        let cycles = cpu.step(&mut bus);
+
+        assert_eq!(4, cycles);
+        assert_eq!(0x5E, cpu.a);
+        assert_eq!(0x8003, cpu.pc);
+    }
+
+    #[test]
+    fn step_lda_absolute_x_page_cross_costs_an_extra_cycle() {
+        // An operand ending in 0xFF with x = 0x01 lands on the next page.
+        // Assert the loaded byte and 5 cycles.
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+        cpu.pc = 0x8000;
+        cpu.x = 0x01;
+
+        bus.write(0x8000, 0xBD);
+        bus.write(0x8001, 0xFF);
+        bus.write(0x8002, 0x01);
+        bus.write(0x0200, 0x5E);
+
+        let cycles = cpu.step(&mut bus);
+
+        assert_eq!(5, cycles);
+        assert_eq!(0x5E, cpu.a);
+        assert_eq!(0x8003, cpu.pc);
+    }
+
+    #[test]
+    fn step_lda_absolute_y_loads_a() {
+        // Y offsets the absolute address without crossing a page. Assert
+        // 4 cycles: no penalty.
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+        cpu.pc = 0x8000;
+        cpu.y = 0x06;
+
+        bus.write(0x8000, 0xB9);
+        bus.write(0x8001, 0x34);
+        bus.write(0x8002, 0x12);
+        bus.write(0x123A, 0x5E);
+
+        let cycles = cpu.step(&mut bus);
+
+        assert_eq!(4, cycles);
+        assert_eq!(0x5E, cpu.a);
+        assert_eq!(0x8003, cpu.pc);
+    }
+
+    #[test]
+    fn step_lda_indexed_indirect_loads_a() {
+        // X offsets the pointer's location in page 0, and the 16-bit value
+        // at the pointer is the effective address. Assert the loaded byte,
+        // pc, and 6 cycles.
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+        cpu.pc = 0x8000;
+        cpu.x = 0x04;
+
+        bus.write(0x8000, 0xA1);
+        bus.write(0x8001, 0xCD);
+        bus.write(0x00D1, 0x34);
+        bus.write(0x00D2, 0x12);
+        bus.write(0x1234, 0x5E);
+
+        let cycles = cpu.step(&mut bus);
+
+        assert_eq!(6, cycles);
+        assert_eq!(0x5E, cpu.a);
+        assert_eq!(0x8002, cpu.pc);
+    }
+
+    #[test]
+    fn step_lda_indirect_indexed_loads_a() {
+        // The 16-bit value at the zero-page pointer is the base address;
+        // Y offsets it. Assert the loaded byte, pc, and 5 cycles.
+        let mut cpu = Cpu::new();
+        let mut bus = MockBus::new();
+        cpu.pc = 0x8000;
+        cpu.y = 0x09;
+
+        bus.write(0x8000, 0xB1);
+        bus.write(0x8001, 0xCD);
+        bus.write(0x00CD, 0x34);
+        bus.write(0x00CE, 0x12);
+        bus.write(0x123D, 0x5E);
+
+        let cycles = cpu.step(&mut bus);
+
+        assert_eq!(5, cycles);
+        assert_eq!(0x5E, cpu.a);
+        assert_eq!(0x8002, cpu.pc);
     }
 
     #[test]
